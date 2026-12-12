@@ -528,3 +528,25 @@ def machine68k_machine_recurse_two_trap_except_test(ctx):
     assert instr == [ctx.code, ctx.code + 10, ctx.code + 2]
     ctx.traps.free(tid)
     ctx.traps.free(tid2)
+
+
+# ----- himem execution -----
+
+
+def machine68k_machine_himem_exec_test():
+    """the CPU fetches and runs code located in the high RAM block"""
+    base = 0x01000000
+    mach = Machine(CPUType.M68020, 16, 64)
+    mem = mach.mem
+    cpu = mach.cpu
+    # init sp in low RAM and pc pointing into himem
+    mem.w32(0, 0x800)
+    mem.w32(4, base)
+    for i in range(16):
+        mem.w16(base + 2 * i, op_nop)
+    reset_cycles = cpu.pulse_reset()
+    cpu.execute(reset_cycles)
+    # run a few instructions and check the pc advanced within himem
+    cpu.execute(20)
+    assert base < cpu.r_pc() <= base + 0x20
+    mach.cleanup()

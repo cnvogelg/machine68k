@@ -1,5 +1,13 @@
 # Change Log
 
+## Unreleased
+
+* memory: added an optional high RAM block ("himem") with a configurable,
+  64 KiB-aligned base (default `0x01000000`). New `Memory(..., himem_size_kib=,
+  himem_base=)` and `Machine(..., himem_size_kb=, himem_base=)` arguments,
+  `HIMEM_DEFAULT_BASE`/`HIMEM_MAX_KIB` module constants, and
+  `has_himem()`/`get_himem_*()` accessors. See `HIMEM.md`.
+
 ## [0.5.2][8] (2026-11-19)
 
 * memory: dispatch callbacks across the full 32-bit address space and expose `get_address_bits()` (#17)

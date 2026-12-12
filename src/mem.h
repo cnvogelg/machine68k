@@ -10,6 +10,11 @@
 #include "m68k.h"
 #include <stdint.h>
 
+/* ------ HIMEM ----- */
+/* optional high RAM block with a configurable, page-aligned base */
+#define HIMEM_DEFAULT_BASE 0x01000000u
+#define HIMEM_PAGE_SIZE    0x00010000u
+
 /* ------ Types ----- */
 #ifndef UINT_TYPE
 #define UINT_TYPE
@@ -25,6 +30,14 @@ typedef void (*trace_func_t)(int mode, int width, uint addr, uint val, void *ctx
 /* ----- API ----- */
 extern int  mem_init(uint ram_size_kib, uint8_t *own_ram);
 extern void mem_free(void);
+
+extern int  mem_init_himem(uint himem_base, uint himem_size_kib, uint8_t *own_himem);
+extern int  mem_himem_enabled(void);
+extern uint mem_himem_base(void);
+extern uint8_t *mem_raw_himem_ptr(void);
+extern uint mem_raw_himem_size(void);
+
+extern uint8_t *mem_ram_ptr_at(uint addr, uint size);
 
 extern void mem_set_invalid_func(invalid_func_t func, void *ctx);
 extern void mem_set_trace_mode(int on);

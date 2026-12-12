@@ -1,3 +1,10 @@
+import warnings
+
+# Python-level policy for the optional high RAM block (see HIMEM.md).
+# Both constants are exported on the machine68k module.
+HIMEM_DEFAULT_BASE = 0x01000000
+HIMEM_MAX_KIB = 1024 * 1024  # 1 GiB cap, enforced here only
+
 # func wrapper
 cdef void trace_func_wrapper(int mode, int width, uint addr, uint val, void *ctx) noexcept:
   cdef object py_func = <object>ctx
@@ -50,14 +57,40 @@ cdef class Memory:
   cdef uint ram_size_kib
   cdef uint ram_bytes
   cdef unsigned char *ram_ptr
+  cdef uint himem_base
+  cdef uint himem_size_kib
+  cdef uint himem_bytes
+  cdef unsigned char *himem_ptr
   # keep python refs of callback funcs otherwise wrapper might loose the object
   cdef set special_read_funcs
   cdef set special_write_funcs
   cdef object trace_func
   cdef object invalid_func
 
-  def __cinit__(self, ram_size_kib):
+  def __cinit__(self, ram_size_kib, himem_size_kib=0, himem_base=HIMEM_DEFAULT_BASE):
+    if himem_size_kib > 0:
+      if (himem_base & 0xffff) != 0:
+        raise ValueError("himem_base must be 64 KiB aligned")
+      if himem_size_kib > HIMEM_MAX_KIB:
+        raise ValueError("himem_size_kib %d exceeds cap %d" % (himem_size_kib, HIMEM_MAX_KIB))
+      if himem_base < HIMEM_DEFAULT_BASE:
+        warnings.warn("himem_base 0x%08x is inside the 24-bit address space" % himem_base,
+                      UserWarning)
     mem_init(ram_size_kib, NULL)
+    if himem_size_kib > 0:
+      if not mem_init_himem(himem_base, himem_size_kib, NULL):
+        mem_free()
+        raise ValueError("cannot create himem (base 0x%08x, size %d KiB)"
+                         % (himem_base, himem_size_kib))
+      self.himem_base = himem_base
+      self.himem_size_kib = himem_size_kib
+      self.himem_bytes = himem_size_kib * 1024
+      self.himem_ptr = mem_raw_himem_ptr()
+    else:
+      self.himem_base = 0
+      self.himem_size_kib = 0
+      self.himem_bytes = 0
+      self.himem_ptr = NULL
     self.ram_size_kib = ram_size_kib
     self.ram_bytes = ram_size_kib * 1024
     self.ram_ptr = mem_raw_ptr()
@@ -70,8 +103,13 @@ cdef class Memory:
     self.special_read_funcs.clear()
     self.special_write_funcs.clear()
     mem_free()
+    self.himem_ptr = NULL
 
   def __repr__(self):
+    if self.himem_size_kib:
+      return (f"Memory(ram_size_kib={self.ram_size_kib}, "
+              f"himem_size_kib={self.himem_size_kib}, "
+              f"himem_base=0x{self.himem_base:08x})")
     return f"Memory(ram_size_kib={self.ram_size_kib})"
 
   def get_address_bits(self):
@@ -82,6 +120,18 @@ cdef class Memory:
 
   def get_ram_size_bytes(self):
     return self.ram_bytes
+
+  def has_himem(self):
+    return self.himem_size_kib > 0
+
+  def get_himem_base(self):
+    return self.himem_base
+
+  def get_himem_size_kib(self):
+    return self.himem_size_kib
+
+  def get_himem_size_bytes(self):
+    return self.himem_bytes
 
   def reserve_special_range(self,num_pages=1):
     return mem_reserve_special_range(num_pages)
@@ -310,53 +360,53 @@ cdef class Memory:
     else:
       raise ValueError("invalid width!")
 
-  # block access via str/bytearray (only RAM!)
+  # block access via str/bytearray (low RAM or himem)
   def r_block(self,uint addr,uint size):
-    if (addr+size) > self.ram_bytes:
+    cdef unsigned char *ram = mem_ram_ptr_at(addr, size)
+    if ram == NULL:
       self._raise_ram_error(addr, 'R', size)
     cdef bytes res = PyBytes_FromStringAndSize(NULL, size)
     cdef unsigned char *ptr = res
-    cdef const unsigned char *ram = self.ram_ptr + addr
     memcpy(ptr, ram, size)
     return res
 
   def w_block(self,uint addr, bytes data):
     cdef uint size = len(data)
-    if (addr+size) > self.ram_bytes:
+    cdef unsigned char *ram = mem_ram_ptr_at(addr, size)
+    if ram == NULL:
       self._raise_ram_error(addr, 'W', size)
     cdef const unsigned char *ptr = data
-    cdef unsigned char *ram = self.ram_ptr + addr
     memcpy(ram, ptr, size)
 
   def clear_block(self,uint addr,uint size,unsigned char value):
-    if (addr+size) > self.ram_bytes:
+    cdef unsigned char *ram = mem_ram_ptr_at(addr, size)
+    if ram == NULL:
       self._raise_ram_error(addr, 'W', size)
-    cdef unsigned char *ram = self.ram_ptr + addr
     memset(ram,value,size)
 
   def copy_block(self,uint from_addr, uint to_addr, uint size):
-    if (from_addr+size) > self.ram_bytes:
+    cdef unsigned char *from_ptr = mem_ram_ptr_at(from_addr, size)
+    if from_ptr == NULL:
       self._raise_ram_error(from_addr, 'R', size)
-    if (to_addr+size) > self.ram_bytes:
+    cdef unsigned char *to_ptr = mem_ram_ptr_at(to_addr, size)
+    if to_ptr == NULL:
       self._raise_ram_error(to_addr, 'W', size)
-    cdef unsigned char *from_ptr = self.ram_ptr + from_addr
-    cdef unsigned char *to_ptr = self.ram_ptr + to_addr
     memcpy(to_ptr, from_ptr, size)
 
-  # helpers for c-strings (only RAM)
+  # helpers for c-strings (low RAM or himem)
   cpdef r_cbytes(self,uint addr):
-    if addr >= self.ram_bytes:
+    cdef unsigned char *ram = mem_ram_ptr_at(addr, 1)
+    if ram == NULL:
       self._raise_ram_error(addr, 'R', None)
-    cdef unsigned char *ram = self.ram_ptr + addr
     cdef bytes result = ram
     return result
 
   cpdef w_cbytes(self,uint addr,bytes string):
-    if addr >= self.ram_bytes:
-      self._raise_ram_error(addr, 'W', None)
     cdef const char *ptr = string
-    cdef char *ram = <char *>self.ram_ptr + addr
-    strcpy(ram, ptr)
+    cdef unsigned char *ram = mem_ram_ptr_at(addr, strlen(ptr) + 1)
+    if ram == NULL:
+      self._raise_ram_error(addr, 'W', None)
+    strcpy(<char *>ram, ptr)
 
   def r_cstr(self, uint addr):
     return self.r_cbytes(addr).decode("latin-1")
@@ -364,15 +414,16 @@ cdef class Memory:
   def w_cstr(self, uint addr, str string):
     self.w_cbytes(addr, string.encode("latin-1"))
 
-  # helpers for bcpl-strings (only RAM)
+  # helpers for bcpl-strings (low RAM or himem)
   cpdef r_bbytes(self,uint addr):
-    if addr >= self.ram_bytes:
+    cdef unsigned char *len_ptr = mem_ram_ptr_at(addr, 1)
+    if len_ptr == NULL:
       self._raise_ram_error(addr, 'R', None)
-    cdef uint size
-    cdef char *data
-    cdef unsigned char *ram = self.ram_ptr + addr + 1
-    size = self.ram_ptr[addr]
-    data = <char *>malloc(size+1)
+    cdef uint size = len_ptr[0]
+    cdef unsigned char *ram = mem_ram_ptr_at(addr + 1, size)
+    if ram == NULL:
+      self._raise_ram_error(addr, 'R', None)
+    cdef char *data = <char *>malloc(size+1)
     memcpy(data, ram, size)
     data[size] = '\0'
     cdef bytes result = data
@@ -380,14 +431,13 @@ cdef class Memory:
     return result
 
   cpdef w_bbytes(self,uint addr,bytes string):
-    if addr >= self.ram_bytes:
-      self._raise_ram_error(addr, 'W', None)
     cdef uint size = len(string)
-    cdef unsigned char *ptr = string
-    cdef unsigned char *ram = self.ram_ptr + addr
+    cdef unsigned char *ram = mem_ram_ptr_at(addr, size + 1)
+    if ram == NULL:
+      self._raise_ram_error(addr, 'W', None)
+    cdef const unsigned char *ptr = string
     ram[0] = <unsigned char>size
-    ram += 1
-    memcpy(ram, ptr, size)
+    memcpy(ram + 1, ptr, size)
 
   def r_bstr(self, uint addr):
     return self.r_bbytes(addr).decode("latin-1")

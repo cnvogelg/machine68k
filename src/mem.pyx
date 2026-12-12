@@ -8,6 +8,14 @@ cdef extern from "mem.h":
   int mem_init(uint ram_size_kib, void *own_ram)
   void mem_free()
 
+  int mem_init_himem(uint himem_base, uint himem_size_kib, void *own_himem)
+  int mem_himem_enabled()
+  uint mem_himem_base()
+  unsigned char *mem_raw_himem_ptr()
+  uint mem_raw_himem_size()
+
+  unsigned char *mem_ram_ptr_at(uint addr, uint size)
+
   void mem_set_invalid_func(invalid_func_t func, void *ctx)
   void mem_set_trace_mode(int on)
   void mem_set_trace_func(trace_func_t func, void *ctx)

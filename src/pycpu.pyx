@@ -76,6 +76,12 @@ cpdef cpu_type_to_str(cpu_type):
   else:
     return None
 
+cpdef bint cpu_type_has_32bit_address(cpu_type):
+  """True if the CPU can address above the 24-bit (16 MiB) boundary."""
+  return cpu_type in (CPUType.M68EC020, CPUType.M68020,
+                      CPUType.M68EC030, CPUType.M68030,
+                      CPUType.M68EC040, CPUType.M68LC040, CPUType.M68040)
+
 # exception during execution
 cdef object run_exc
 

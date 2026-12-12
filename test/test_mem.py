@@ -425,3 +425,238 @@ def machine68k_mem_special_range_window_test():
     del first
     second = Memory(16)
     assert second.reserve_special_range() == 0x0FFF0000
+
+
+# ----- himem (optional high RAM block) -----
+
+HIMEM_BASE = 0x01000000
+
+
+def machine68k_mem_himem_size_test():
+    mem = Memory(16, himem_size_kib=64)
+    try:
+        assert mem.has_himem()
+        assert mem.get_himem_size_kib() == 64
+        assert mem.get_himem_size_bytes() == 64 * 1024
+        assert mem.get_himem_base() == HIMEM_BASE
+        assert (
+            repr(mem)
+            == "Memory(ram_size_kib=16, himem_size_kib=64, himem_base=0x01000000)"
+        )
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_rw_test():
+    base = HIMEM_BASE
+    mem = Memory(16, himem_size_kib=64)
+    try:
+        mem.w8(base, 42)
+        assert mem.r8(base) == 42
+        mem.w16(base + 2, 0xDEAD)
+        assert mem.r16(base + 2) == 0xDEAD
+        mem.w32(base + 4, 0xCAFEBABE)
+        assert mem.r32(base + 4) == 0xCAFEBABE
+
+        mem.write(0, base + 8, 43)
+        assert mem.read(0, base + 8) == 43
+        mem.write(1, base + 10, 0x1234)
+        assert mem.read(1, base + 10) == 0x1234
+        mem.write(2, base + 12, 0x11223344)
+        assert mem.read(2, base + 12) == 0x11223344
+
+        mem.w8s(base, -23)
+        assert mem.r8s(base) == -23
+        mem.w32s(base + 4, -0xAFEBABE)
+        assert mem.r32s(base + 4) == -0xAFEBABE
+
+        # out of range
+        end = base + 64 * 1024
+        with pytest.raises(MemoryError):
+            mem.r8(end)
+        with pytest.raises(MemoryError):
+            mem.w16(end - 1, 0)
+        with pytest.raises(MemoryError):
+            mem.w32(end - 3, 0)
+        # last valid 32-bit access
+        mem.w32(end - 4, 0x11223344)
+        assert mem.r32(end - 4) == 0x11223344
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_cpu_rw_test():
+    base = HIMEM_BASE
+    mem = Memory(16, himem_size_kib=64)
+    try:
+        mem.cpu_w8(base, 0xAB)
+        assert mem.cpu_r8(base) == 0xAB
+        mem.cpu_w16(base + 2, 0xBEEF)
+        assert mem.cpu_r16(base + 2) == 0xBEEF
+        mem.cpu_w32(base + 4, 0x12345678)
+        assert mem.cpu_r32(base + 4) == 0x12345678
+
+        seen = []
+
+        def invalid(mode, width, addr):
+            seen.append((mode, width, addr))
+
+        mem.set_invalid_func(invalid)
+        end = base + 64 * 1024
+        mem.cpu_r8(end)
+        mem.cpu_w16(end, 0)
+        mem.set_invalid_func(None)
+        assert seen == [("R", 0, end), ("W", 1, end)]
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_block_test():
+    base = HIMEM_BASE
+    mem = Memory(16, himem_size_kib=64)
+    try:
+        data = b"hello, world!"
+        mem.w_block(base, data)
+        assert mem.r_block(base, len(data)) == data
+        mem.clear_block(base + 0x100, 100, 42)
+        assert mem.r_block(base + 0x100, 100) == bytes([42] * 100)
+        mem.copy_block(base + 0x100, base + 0x200, 20)
+        assert mem.r_block(base + 0x200, 21) == bytes([42] * 20) + b"\0"
+
+        # cross region: low -> himem and himem -> low
+        mem.w_block(0x100, b"LOWDATA")
+        mem.copy_block(0x100, base + 0x300, 7)
+        assert mem.r_block(base + 0x300, 7) == b"LOWDATA"
+        mem.copy_block(base + 0x300, 0x400, 7)
+        assert mem.r_block(0x400, 7) == b"LOWDATA"
+
+        # out of range
+        with pytest.raises(MemoryError):
+            mem.r_block(base + 64 * 1024 - 1, 4)
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_cstr_test():
+    base = HIMEM_BASE
+    mem = Memory(16, himem_size_kib=64)
+    try:
+        mem.w_cstr(base, "hello, world")
+        assert mem.r_cstr(base) == "hello, world"
+        mem.w_cstr(base + 0x40, "")
+        assert mem.r_cstr(base + 0x40) == ""
+        mem.w_bstr(base + 0x100, "hello, world")
+        assert mem.r_bstr(base + 0x100) == "hello, world"
+        mem.w_bstr(base + 0x180, "")
+        assert mem.r_bstr(base + 0x180) == ""
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_isolation_test():
+    mem = Memory(16, himem_size_kib=64)
+    try:
+        # low RAM out of range still raises
+        with pytest.raises(MemoryError):
+            mem.r8(0x10000)
+        with pytest.raises(MemoryError):
+            mem.w8(0x10000, 0)
+        # the gap between low RAM and the himem base is invalid
+        with pytest.raises(MemoryError):
+            mem.r8(HIMEM_BASE - 1)
+        with pytest.raises(MemoryError):
+            mem.w_block(HIMEM_BASE - 1, b"x")
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_disabled_test():
+    mem = Memory(16)
+    try:
+        assert not mem.has_himem()
+        assert mem.get_himem_base() == 0
+        assert mem.get_himem_size_kib() == 0
+        assert mem.get_himem_size_bytes() == 0
+        assert repr(mem) == "Memory(ram_size_kib=16)"
+        with pytest.raises(MemoryError):
+            mem.r8(HIMEM_BASE)
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_custom_base_test():
+    base = 0x02000000
+    mem = Memory(16, himem_size_kib=64, himem_base=base)
+    try:
+        assert mem.get_himem_base() == base
+        assert (
+            repr(mem)
+            == "Memory(ram_size_kib=16, himem_size_kib=64, himem_base=0x02000000)"
+        )
+        mem.w32(base, 0x12345678)
+        assert mem.r32(base) == 0x12345678
+        # the default base is now invalid
+        with pytest.raises(MemoryError):
+            mem.r8(HIMEM_BASE)
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_validation_test():
+    # not 64 KiB aligned
+    with pytest.raises(ValueError):
+        Memory(16, himem_size_kib=64, himem_base=HIMEM_BASE + 1)
+    # exceeds the Python cap
+    with pytest.raises(ValueError):
+        Memory(16, himem_size_kib=1024 * 1024 + 1)
+    # overlaps low RAM (20 MiB low RAM reaches past 0x01000000)
+    with pytest.raises(ValueError):
+        Memory(20 * 1024, himem_size_kib=64, himem_base=HIMEM_BASE)
+    # exceeds the address space (base + size crosses 4 GiB)
+    with pytest.raises(ValueError):
+        Memory(16, himem_size_kib=128, himem_base=0xFFFF0000)
+
+
+def machine68k_mem_himem_base_warning_test():
+    with pytest.warns(UserWarning):
+        mem = Memory(16, himem_size_kib=64, himem_base=0x00800000)
+    try:
+        assert mem.get_himem_base() == 0x00800000
+        mem.w8(0x00800000, 0x42)
+        assert mem.r8(0x00800000) == 0x42
+    finally:
+        mem.cleanup()
+
+
+def machine68k_mem_himem_special_range_test():
+    # a himem block placed inside the default special-range window blocks it
+    mem = Memory(16, himem_size_kib=64, himem_base=0x0FFF0000)
+    try:
+        assert mem.reserve_special_range() == 0
+    finally:
+        mem.cleanup()
+    # a small himem block does not affect the default window
+    mem2 = Memory(16, himem_size_kib=64)
+    try:
+        assert mem2.reserve_special_range() == 0x0FFF0000
+    finally:
+        mem2.cleanup()
+
+
+def machine68k_machine_himem_cpu_gate_test():
+    # a 24-bit CPU cannot reach a base above 0x00FFFFFF
+    with pytest.raises(ValueError):
+        Machine(CPUType.M68000, 16, 64)
+    m = Machine(CPUType.M68020, 16, 64)
+    try:
+        assert m.mem.has_himem()
+        assert m.mem.get_himem_base() == HIMEM_BASE
+    finally:
+        m.cleanup()
+    # a base inside the 24-bit space works on a 68000 (with a warning)
+    with pytest.warns(UserWarning):
+        m2 = Machine(CPUType.M68000, 16, 64, 0x00800000)
+    try:
+        assert m2.mem.get_himem_base() == 0x00800000
+    finally:
+        m2.cleanup()

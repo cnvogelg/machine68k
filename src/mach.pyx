@@ -40,9 +40,13 @@ cdef class Machine:
   cdef readonly list state_stack
   cdef readonly MachineEndExecution abort_default
 
-  def __cinit__(self, CPUType cpu_type, unsigned ram_size_kb):
+  def __cinit__(self, CPUType cpu_type, unsigned ram_size_kb,
+                unsigned himem_size_kb=0, unsigned himem_base=0x01000000):
+    if himem_size_kb > 0 and himem_base > 0x00ffffff \
+       and not cpu_type_has_32bit_address(cpu_type):
+      raise ValueError("himem above 0x00FFFFFF requires a 32-bit addressing CPU (68020 or later)")
     self.cpu = CPU(cpu_type)
-    self.mem = Memory(ram_size_kb)
+    self.mem = Memory(ram_size_kb, himem_size_kb, himem_base)
     self.traps = Traps()
     self.state_stack = []
     self.abort_default = MachineEndExecution("abort")
