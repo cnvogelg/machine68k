@@ -3159,7 +3159,10 @@ static floatx80 addFloatx80Sigs( floatx80 a, floatx80 b, flag zSign )
 	aExp = extractFloatx80Exp( a );
 	bSig = extractFloatx80Frac( b );
 	bExp = extractFloatx80Exp( b );
-	if ( aExp == 0 && aSig == 0 ) return b;
+	if ( aExp == 0 && aSig == 0 ) {
+		b.high = ( b.high & 0x7FFF ) | ( (bits16) zSign << 15 );
+		return b;
+	}
 	if ( bExp == 0 && bSig == 0 ) return a;
 	if ( aExp == 0 ) normalizeFloatx80Subnormal( aSig, &aExp, &aSig );
 	if ( bExp == 0 ) normalizeFloatx80Subnormal( bSig, &bExp, &bSig );
