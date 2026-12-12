@@ -1,12 +1,18 @@
 # Change Log
 
-## Unreleased
+## [0.5.3][9] (2026-12-12)
 
-* memory: added an optional high RAM block ("himem") with a configurable,
-  64 KiB-aligned base (default `0x01000000`). New `Memory(..., himem_size_kib=,
-  himem_base=)` and `Machine(..., himem_size_kb=, himem_base=)` arguments,
-  `HIMEM_DEFAULT_BASE`/`HIMEM_MAX_KIB` module constants, and
-  `has_himem()`/`get_himem_*()` accessors. See `HIMEM.md`.
+* memory: added an optional high RAM block ("himem") above the 24-bit address
+  space with a configurable, 64 KiB-aligned base (default `0x01000000`)
+* new `Memory(..., himem_size_kib=, himem_base=)` and
+  `Machine(..., himem_size_kb=, himem_base=)` arguments; a base above
+  `0x00FFFFFF` requires a 32-bit addressing CPU
+* added `HIMEM_DEFAULT_BASE`/`HIMEM_MAX_KIB` module constants and
+  `has_himem()`/`get_himem_base()`/`get_himem_size_kib()`/`get_himem_size_bytes()`
+  accessors
+* block and string helpers now work across low RAM and himem
+* tests: himem sizes, r/w, block/string, isolation, custom base, validation,
+  warnings, special-range overlap, CPU gate, and CPU execution from himem
 
 ## [0.5.2][8] (2026-11-19)
 
@@ -69,3 +75,4 @@
 [6]: https://github.com/cnvogelg/machine68k/tree/v0.5.0
 [7]: https://github.com/cnvogelg/machine68k/tree/v0.5.1
 [8]: https://github.com/cnvogelg/machine68k/tree/v0.5.2
+[9]: https://github.com/cnvogelg/machine68k/tree/v0.5.3
